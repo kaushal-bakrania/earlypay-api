@@ -7,28 +7,13 @@ using Microsoft.EntityFrameworkCore;
 namespace EarlyPayAPI.Workers;
 
 /// <summary>
-/// Hourly Hangfire job that reconciles active early access grants.
+/// Runs hourly and reconciles every active early access grant.
 ///
-/// FOR EACH ACTIVE GRANT:
+/// Settlement: a real salary payment from the same sender arrived after the grant was issued
+///   → grant marked Settled, Balance catches up to AvailableBalance, provisional tx settled.
 ///
-/// 1. SETTLEMENT (happy path):
-///    A real salary payment from the same SenderReference has arrived since the grant was issued.
-///    → Mark grant as Settled.
-///    → Mark the real incoming transaction as Settled (it may have been Pending).
-///    → Move the amount from AvailableBalance into Balance (they re-converge).
-///    → Mark the provisional pending transaction as Settled.
-///    → Fire webhook: early_access.settled
-///
-/// 2. REVERSAL (failure path):
-///    The settlement deadline has passed and no matching salary arrived.
-///    → Mark grant as Reversed.
-///    → Deduct the provisional credit from AvailableBalance.
-///    → Mark the provisional transaction as Reversed.
-///    → Fire webhook: early_access.reversed
-///
-/// This is the core risk mechanism. In Monzo's real system this is more sophisticated
-/// (partial matches, grace period extensions, fraud signals), but the fundamental
-/// deadline-based reconciliation is the same idea.
+/// Reversal: the settlement deadline passed with no matching salary
+///   → grant marked Reversed, provisional credit clawed back from AvailableBalance.
 /// </summary>
 public class SettlementWorker(AppDbContext db, IWebhookDeliveryService webhooks, ILogger<SettlementWorker> logger)
 {
@@ -53,8 +38,6 @@ public class SettlementWorker(AppDbContext db, IWebhookDeliveryService webhooks,
 
     private async Task ProcessGrantAsync(EarlyAccessGrant grant)
     {
-        // Look for a real (non-provisional) credit from the same sender that arrived
-        // after the grant was issued — this is the real salary landing
         var matchingPayment = await db.Transactions
             .Where(t => t.AccountId       == grant.AccountId
                      && t.Type            == TransactionType.Credit
@@ -66,14 +49,10 @@ public class SettlementWorker(AppDbContext db, IWebhookDeliveryService webhooks,
             .FirstOrDefaultAsync();
 
         if (matchingPayment is not null)
-        {
             await SettleGrantAsync(grant, matchingPayment);
-        }
         else if (DateTime.UtcNow > grant.SettlementDeadline)
-        {
             await ReverseGrantAsync(grant);
-        }
-        // else: still within window, nothing to do yet
+        // else: still within the window, nothing to do yet
     }
 
     private async Task SettleGrantAsync(EarlyAccessGrant grant, Transaction realPayment)
@@ -83,15 +62,9 @@ public class SettlementWorker(AppDbContext db, IWebhookDeliveryService webhooks,
             grant.Id, grant.SalaryPrediction.SenderReference);
 
         grant.Status = GrantStatus.Settled;
-
-        // Confirm prediction
         grant.SalaryPrediction.Status = PredictionStatus.Confirmed;
-
-        // Re-converge balances: provisional credit becomes permanent
-        // Balance catches up to AvailableBalance for this amount
         grant.Account.Balance += grant.GrantedAmount;
 
-        // Mark the provisional credit transaction as settled
         var provisionalTx = await db.Transactions
             .Where(t => t.AccountId       == grant.AccountId
                      && t.Status          == TransactionStatus.Pending
@@ -121,11 +94,8 @@ public class SettlementWorker(AppDbContext db, IWebhookDeliveryService webhooks,
 
         grant.Status = GrantStatus.Reversed;
         grant.SalaryPrediction.Status = PredictionStatus.Missed;
-
-        // Claw back the provisional credit from AvailableBalance
         grant.Account.AvailableBalance -= grant.GrantedAmount;
 
-        // Mark the provisional transaction as reversed so the audit trail is complete
         var provisionalTx = await db.Transactions
             .Where(t => t.AccountId       == grant.AccountId
                      && t.Status          == TransactionStatus.Pending

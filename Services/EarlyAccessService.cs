@@ -19,47 +19,39 @@ public class EarlyAccessService(AppDbContext db, IWebhookDeliveryService webhook
             .FirstOrDefaultAsync(sp => sp.Id == salaryPredictionId && sp.AccountId == account.Id)
             ?? throw new KeyNotFoundException("Salary prediction not found.");
 
-        // Guard 1: confidence threshold
         if (prediction.ConfidenceScore < SalaryDetectionService.EarlyAccessThreshold)
             throw new InvalidOperationException(
                 $"Confidence score {prediction.ConfidenceScore:F4} is below the required threshold of {SalaryDetectionService.EarlyAccessThreshold}.");
 
-        // Guard 2: timing window — must be within 3 days of predicted pay date
         var daysUntil = (prediction.PredictedDate - DateTime.UtcNow).TotalDays;
         if (daysUntil < 0 || daysUntil > 3)
             throw new InvalidOperationException(
                 $"Early access can only be requested within 3 days of the predicted pay date ({prediction.PredictedDate:yyyy-MM-dd}). Days until pay: {daysUntil:F1}.");
 
-        // Guard 3: idempotency — only one active grant per prediction
         var existingGrant = await db.EarlyAccessGrants
             .FirstOrDefaultAsync(g => g.SalaryPredictionId == salaryPredictionId
                                    && g.Status == GrantStatus.Active);
-
         if (existingGrant is not null)
             throw new InvalidOperationException("An active early access grant already exists for this prediction.");
 
-        // Issue the provisional credit:
-        // - AvailableBalance increases immediately (user can spend it now)
-        // - Balance does NOT change yet (it will update when real salary arrives)
-        // This is the core double-entry split: balance divergence is intentional.
+        // AvailableBalance increases immediately so the user can spend the credit now.
+        // Balance stays unchanged until the real salary arrives and the grant is settled.
         var grant = new EarlyAccessGrant
         {
             AccountId          = account.Id,
             SalaryPredictionId = salaryPredictionId,
             GrantedAmount      = prediction.PredictedAmount,
             GrantedAt          = DateTime.UtcNow,
-            // Settlement deadline: predicted date + 2 days grace period
             SettlementDeadline = prediction.PredictedDate.AddDays(2),
             Status             = GrantStatus.Active
         };
 
-        // Record the provisional credit as a Pending transaction so there's a full audit trail
         var provisionalCredit = new Transaction
         {
             AccountId       = account.Id,
             Amount          = prediction.PredictedAmount,
             Type            = TransactionType.Credit,
-            Status          = TransactionStatus.Pending, // not yet settled
+            Status          = TransactionStatus.Pending,
             SenderReference = prediction.SenderReference,
             Description     = $"Early access credit — predicted salary from {prediction.SenderReference}"
         };
@@ -70,12 +62,12 @@ public class EarlyAccessService(AppDbContext db, IWebhookDeliveryService webhook
         db.Transactions.Add(provisionalCredit);
         await db.SaveChangesAsync();
 
-        // Fire the webhook asynchronously — failure here must not roll back the grant
+        // Fire-and-forget — webhook failure must never roll back the grant.
         _ = webhooks.DeliverAsync(userId, "early_access.granted", new
         {
-            grantId          = grant.Id,
-            amount           = grant.GrantedAmount,
-            senderReference  = prediction.SenderReference,
+            grantId            = grant.Id,
+            amount             = grant.GrantedAmount,
+            senderReference    = prediction.SenderReference,
             settlementDeadline = grant.SettlementDeadline
         });
 

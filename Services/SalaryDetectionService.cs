@@ -6,31 +6,23 @@ using Microsoft.EntityFrameworkCore;
 namespace EarlyPayAPI.Services;
 
 /// <summary>
-/// Core salary detection algorithm.
+/// Analyses the last 6 months of settled credit transactions, groups them by SenderReference,
+/// and scores each sender across four dimensions:
+///   - Amount consistency  (35%) — how stable the payment amounts are
+///   - Day consistency     (30%) — how regular the day-of-month is
+///   - Frequency           (20%) — how close the gap between payments is to 30 days
+///   - Occurrence count    (15%) — how many historical payments exist (caps at 6)
 ///
-/// HOW IT WORKS (interview explanation):
-/// 1. Pull the last 6 months of settled credit transactions for the account.
-/// 2. Group by SenderReference (the payer identifier, e.g. "ACME CORP PAYROLL").
-/// 3. For each group with ≥ 2 payments, compute a composite ConfidenceScore:
-///    - AmountScore:    how consistent the payment amounts are (low CV = high score)
-///    - DayScore:       how consistent the day-of-month is (low stddev = high score)
-///    - FrequencyScore: whether the gap between payments is close to monthly (≈30 days)
-///    - OccurrenceScore: more historical payments = higher score (caps at 6+)
-///    Each sub-score is 0.0–1.0. The composite is a weighted average.
-/// 4. If ConfidenceScore > 0.75, generate a SalaryPrediction record.
-/// 5. If ConfidenceScore > 0.85 AND we're within 3 days of the predicted date,
-///    the account is eligible for early access (handled by EarlyAccessService).
+/// Senders scoring above 0.75 get a prediction saved.
+/// Scores above 0.85 within 3 days of the predicted date are eligible for early access.
 /// </summary>
 public class SalaryDetectionService(AppDbContext db) : ISalaryDetectionService
 {
-    // Minimum number of historical payments needed to run the algorithm
-    private const int MinOccurrences = 2;
-
-    // Confidence thresholds
-    private const double PredictionThreshold  = 0.75;
+    private const int    MinOccurrences      = 2;
+    private const double PredictionThreshold = 0.75;
     public  const double EarlyAccessThreshold = 0.85;
 
-    // Score weights (must sum to 1.0)
+    // Weights must sum to 1.0
     private const double WeightAmount     = 0.35;
     private const double WeightDay        = 0.30;
     private const double WeightFrequency  = 0.20;
@@ -43,7 +35,7 @@ public class SalaryDetectionService(AppDbContext db) : ISalaryDetectionService
 
         var cutoff = DateTime.UtcNow.AddMonths(-6);
 
-        // Only analyse settled credits — pending or reversed transactions are noise
+        // Pending and reversed transactions are noise — only look at settled credits.
         var recentCredits = await db.Transactions
             .Where(t => t.AccountId == account.Id
                      && t.Type == TransactionType.Credit
@@ -53,7 +45,6 @@ public class SalaryDetectionService(AppDbContext db) : ISalaryDetectionService
             .OrderBy(t => t.CreatedAt)
             .ToListAsync();
 
-        // Group by sender reference — each group is a potential recurring payment
         var groups = recentCredits
             .GroupBy(t => t.SenderReference!)
             .Where(g => g.Count() >= MinOccurrences);
@@ -70,7 +61,7 @@ public class SalaryDetectionService(AppDbContext db) : ISalaryDetectionService
 
             var (predictedAmount, predictedDate) = ProjectNextPayment(payments);
 
-            // Upsert: replace any existing Predicted-status prediction for this sender
+            // Upsert — refresh an existing Predicted record rather than creating duplicates.
             var existing = await db.SalaryPredictions.FirstOrDefaultAsync(sp =>
                 sp.AccountId       == account.Id
              && sp.SenderReference == group.Key
@@ -117,10 +108,8 @@ public class SalaryDetectionService(AppDbContext db) : ISalaryDetectionService
         return predictions.Select(sp => ToResponse(sp)).ToList();
     }
 
-    // ── Algorithm implementation ────────────────────────────────────────────────
-
     /// <summary>
-    /// Computes a composite 0.0–1.0 confidence score from four weighted sub-scores.
+    /// Weighted average of four sub-scores, each in the range 0.0–1.0.
     /// </summary>
     private static double ComputeConfidenceScore(List<Transaction> payments)
     {
@@ -139,9 +128,7 @@ public class SalaryDetectionService(AppDbContext db) : ISalaryDetectionService
     }
 
     /// <summary>
-    /// Amount consistency: uses coefficient of variation (stddev / mean).
-    /// A CV of 0 means perfectly consistent amounts → score of 1.0.
-    /// A CV of ≥ 0.2 (20% variation) → score of 0.0.
+    /// Uses coefficient of variation (stddev / mean). CV of 0 → score 1.0; CV ≥ 0.2 → score 0.0.
     /// </summary>
     private static double ComputeAmountConsistencyScore(List<double> amounts)
     {
@@ -152,13 +139,11 @@ public class SalaryDetectionService(AppDbContext db) : ISalaryDetectionService
         var stddev   = Math.Sqrt(variance);
         var cv       = stddev / mean;
 
-        // Map CV 0→0.2 linearly to score 1→0
         return Math.Max(0, 1 - (cv / 0.2));
     }
 
     /// <summary>
-    /// Day-of-month consistency: low standard deviation in pay day → high score.
-    /// Stddev of 0 days → 1.0; stddev of ≥ 5 days → 0.0.
+    /// Standard deviation of the day-of-month. Stddev 0 → score 1.0; stddev ≥ 5 days → score 0.0.
     /// </summary>
     private static double ComputeDayConsistencyScore(List<double> days)
     {
@@ -170,8 +155,8 @@ public class SalaryDetectionService(AppDbContext db) : ISalaryDetectionService
     }
 
     /// <summary>
-    /// Frequency score: ideal gap between payments is ~30 days (monthly salary).
-    /// A mean gap of 30 days → 1.0. Deviation of ≥ 10 days from ideal → 0.0.
+    /// Scores how close the mean gap between payments is to 30 days.
+    /// Exactly 30 days → 1.0; deviation of ≥ 10 days from that → 0.0.
     /// </summary>
     private static double ComputeFrequencyScore(List<Transaction> payments)
     {
@@ -181,17 +166,13 @@ public class SalaryDetectionService(AppDbContext db) : ISalaryDetectionService
             .Zip(payments.Skip(1), (a, b) => (b.CreatedAt - a.CreatedAt).TotalDays)
             .ToList();
 
-        var meanGap = gaps.Average();
-
-        // How far is the mean gap from the 30-day monthly ideal?
-        var deviationFromMonthly = Math.Abs(meanGap - 30);
+        var deviationFromMonthly = Math.Abs(gaps.Average() - 30);
 
         return Math.Max(0, 1 - (deviationFromMonthly / 10.0));
     }
 
     /// <summary>
-    /// Occurrence score: the more historical payments we've seen, the more confident we are.
-    /// 2 payments → 0.33, 4 payments → 0.67, 6+ payments → 1.0.
+    /// More historical payments means more confidence. Caps at 6 payments → 1.0.
     /// </summary>
     private static double ComputeOccurrenceScore(int count)
     {
@@ -199,28 +180,25 @@ public class SalaryDetectionService(AppDbContext db) : ISalaryDetectionService
     }
 
     /// <summary>
-    /// Projects the next payment: amount is the median of historical amounts (resistant to outliers),
-    /// date is the most recent payment date plus the mean gap between payments.
+    /// Predicted amount is the median of past amounts (resistant to outliers).
+    /// Predicted date is the last payment date plus the mean interval.
     /// </summary>
     private static (decimal amount, DateTime date) ProjectNextPayment(List<Transaction> payments)
     {
-        var sorted      = payments.Select(p => p.Amount).OrderBy(a => a).ToList();
+        var sorted       = payments.Select(p => p.Amount).OrderBy(a => a).ToList();
         var medianAmount = sorted[sorted.Count / 2];
 
-        var gaps = payments
+        var meanGap       = payments
             .Zip(payments.Skip(1), (a, b) => (b.CreatedAt - a.CreatedAt).TotalDays)
             .Average();
-
-        var predictedDate = payments.Last().CreatedAt.AddDays(gaps);
+        var predictedDate = payments.Last().CreatedAt.AddDays(meanGap);
 
         return (medianAmount, predictedDate);
     }
 
-    // ── Mapping ─────────────────────────────────────────────────────────────────
-
     private static SalaryPredictionResponse ToResponse(SalaryPrediction sp)
     {
-        var daysUntilPredicted = (sp.PredictedDate - DateTime.UtcNow).TotalDays;
+        var daysUntilPredicted  = (sp.PredictedDate - DateTime.UtcNow).TotalDays;
         var earlyAccessEligible = sp.ConfidenceScore >= EarlyAccessThreshold
                                && daysUntilPredicted is >= 0 and <= 3;
 

@@ -13,23 +13,19 @@ public class AuthService(AppDbContext db, IConfiguration config) : IAuthService
 {
     public async Task<AuthResponse> RegisterAsync(RegisterRequest request)
     {
-        // Idempotency guard: email must be unique across users
         var exists = await db.Users.AnyAsync(u => u.Email == request.Email);
         if (exists)
             throw new InvalidOperationException("An account with this email already exists.");
 
         var user = new User
         {
-            Email    = request.Email.ToLowerInvariant(),
-            FullName = request.FullName,
-            // BCrypt.HashPassword auto-generates a salt and embeds it in the hash string.
-            // Work factor 12 means 2^12 iterations — secure but still fast enough for auth.
+            Email        = request.Email.ToLowerInvariant(),
+            FullName     = request.FullName,
+            // Work factor 12 means 2^12 BCrypt iterations — good balance of security and speed.
             PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password, workFactor: 12)
         };
 
-        // Every user gets exactly one account, created atomically with the user record.
-        // Both Balance and AvailableBalance start at zero — they diverge only when an
-        // early access grant is issued.
+        // User and account are created together so there's never a user without an account.
         var account = new Account
         {
             UserId           = user.Id,
@@ -49,7 +45,7 @@ public class AuthService(AppDbContext db, IConfiguration config) : IAuthService
         var user = await db.Users
             .FirstOrDefaultAsync(u => u.Email == request.Email.ToLowerInvariant());
 
-        // Deliberately vague error message: don't reveal whether the email exists
+        // Vague on purpose — don't reveal whether the email exists.
         if (user is null || !BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash))
             throw new UnauthorizedAccessException("Invalid email or password.");
 
@@ -73,24 +69,22 @@ public class AuthService(AppDbContext db, IConfiguration config) : IAuthService
 
     private string GenerateJwt(User user, DateTime expiresAt)
     {
-        // Claims are embedded in the token payload. The user's ID (sub) and email
-        // are the minimum needed to identify them on subsequent requests.
         var claims = new[]
         {
             new Claim(JwtRegisteredClaimNames.Sub,   user.Id.ToString()),
             new Claim(JwtRegisteredClaimNames.Email, user.Email),
             new Claim(JwtRegisteredClaimNames.Name,  user.FullName),
-            new Claim(JwtRegisteredClaimNames.Jti,   Guid.NewGuid().ToString()) // unique token ID
+            new Claim(JwtRegisteredClaimNames.Jti,   Guid.NewGuid().ToString())
         };
 
         var key         = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(config["Jwt:Key"]!));
         var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 
         var token = new JwtSecurityToken(
-            issuer:    config["Jwt:Issuer"],
-            audience:  config["Jwt:Audience"],
-            claims:    claims,
-            expires:   expiresAt,
+            issuer:             config["Jwt:Issuer"],
+            audience:           config["Jwt:Audience"],
+            claims:             claims,
+            expires:            expiresAt,
             signingCredentials: credentials
         );
 

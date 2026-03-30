@@ -1,8 +1,8 @@
 namespace EarlyPayAPI.Models;
 
-// Active   = provisional credit has been applied to AvailableBalance, awaiting real salary
-// Settled  = real salary arrived and matched — credit is now permanent (Balance updated)
-// Reversed = salary didn't arrive by SettlementDeadline — provisional credit was rolled back
+// Active   — provisional credit applied to AvailableBalance, real salary not yet arrived
+// Settled  — real salary matched, credit is now permanent
+// Reversed — deadline passed with no salary, provisional credit was clawed back
 public enum GrantStatus { Active, Settled, Reversed }
 
 public class EarlyAccessGrant
@@ -14,13 +14,11 @@ public class EarlyAccessGrant
     public decimal GrantedAmount { get; set; }
     public DateTime GrantedAt { get; set; } = DateTime.UtcNow;
 
-    // The hourly SettlementWorker reconciles against this deadline
-    // Typically: PredictedDate + 2 business days
+    // If no matching salary arrives by this date, the SettlementWorker reverses the grant.
     public DateTime SettlementDeadline { get; set; }
 
     public GrantStatus Status { get; set; } = GrantStatus.Active;
 
-    // Navigation
     public Account Account { get; set; } = null!;
     public SalaryPrediction SalaryPrediction { get; set; } = null!;
 }

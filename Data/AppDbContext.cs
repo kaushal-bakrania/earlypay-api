@@ -14,7 +14,6 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        // ── User ──────────────────────────────────────────────────────────────
         modelBuilder.Entity<User>(entity =>
         {
             entity.HasKey(u => u.Id);
@@ -23,36 +22,32 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             entity.Property(u => u.FullName).IsRequired().HasMaxLength(200);
         });
 
-        // ── Account ───────────────────────────────────────────────────────────
         modelBuilder.Entity<Account>(entity =>
         {
             entity.HasKey(a => a.Id);
 
-            // Precision(18,4) gives us 14 digits before the decimal, 4 after —
-            // enough for any realistic GBP balance while avoiding floating-point drift
+            // Precision(18,4) avoids floating-point drift for currency values.
             entity.Property(a => a.Balance).HasPrecision(18, 4);
             entity.Property(a => a.AvailableBalance).HasPrecision(18, 4);
 
-            // One user → one account (1:1)
             entity.HasOne(a => a.User)
                   .WithOne(u => u.Account)
                   .HasForeignKey<Account>(a => a.UserId)
                   .OnDelete(DeleteBehavior.Cascade);
         });
 
-        // ── Transaction ───────────────────────────────────────────────────────
         modelBuilder.Entity<Transaction>(entity =>
         {
             entity.HasKey(t => t.Id);
             entity.Property(t => t.Amount).HasPrecision(18, 4);
 
-            // Store enums as strings so the DB is readable without a lookup table
+            // Store enums as strings so the DB is human-readable without a lookup table.
             entity.Property(t => t.Type).HasConversion<string>();
             entity.Property(t => t.Status).HasConversion<string>();
 
             entity.Property(t => t.SenderReference).HasMaxLength(200);
 
-            // Index on (AccountId, SenderReference) — salary detection queries on both
+            // Composite index — salary detection filters on both columns.
             entity.HasIndex(t => new { t.AccountId, t.SenderReference });
 
             entity.HasOne(t => t.Account)
@@ -61,7 +56,6 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                   .OnDelete(DeleteBehavior.Cascade);
         });
 
-        // ── SalaryPrediction ──────────────────────────────────────────────────
         modelBuilder.Entity<SalaryPrediction>(entity =>
         {
             entity.HasKey(sp => sp.Id);
@@ -75,7 +69,6 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                   .OnDelete(DeleteBehavior.Cascade);
         });
 
-        // ── EarlyAccessGrant ──────────────────────────────────────────────────
         modelBuilder.Entity<EarlyAccessGrant>(entity =>
         {
             entity.HasKey(g => g.Id);
@@ -87,21 +80,17 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                   .HasForeignKey(g => g.AccountId)
                   .OnDelete(DeleteBehavior.Cascade);
 
-            // 1:1 with SalaryPrediction — one prediction can generate at most one grant
+            // One prediction can produce at most one grant.
             entity.HasOne(g => g.SalaryPrediction)
                   .WithOne(sp => sp.EarlyAccessGrant)
                   .HasForeignKey<EarlyAccessGrant>(g => g.SalaryPredictionId)
                   .OnDelete(DeleteBehavior.Restrict);
         });
 
-        // ── WebhookSubscription ───────────────────────────────────────────────
         modelBuilder.Entity<WebhookSubscription>(entity =>
         {
             entity.HasKey(ws => ws.Id);
             entity.Property(ws => ws.Url).IsRequired().HasMaxLength(2048);
-
-            // Events is stored as a JSON string — Postgres will treat it as text
-            // We validate the content in the service layer, not here
             entity.Property(ws => ws.Events).IsRequired().HasColumnType("jsonb");
 
             entity.HasOne(ws => ws.User)

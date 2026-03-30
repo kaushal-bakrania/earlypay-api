@@ -11,24 +11,15 @@ using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
 
-
-// ── Database ───────────────────────────────────────────────────────────────────
-// Npgsql maps .NET DateTime to Postgres timestamptz. UseNodaTime is an optional
-// upgrade path, but plain UTC DateTimes work fine for this project.
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
 
-// ── JWT Authentication ─────────────────────────────────────────────────────────
-// We use symmetric signing: the same key signs and verifies tokens.
-// In production you'd use asymmetric keys (RS256) so verification services
-// don't need the private signing key.
 var jwtKey = builder.Configuration["Jwt:Key"]!;
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
-        // .NET 8+ uses JsonWebTokenHandler by default, which maps "sub" to the long
-        // ClaimTypes.NameIdentifier URI. Setting MapInboundClaims = false preserves
-        // the original claim names so we can read User.FindFirstValue("sub") directly.
+        // Without this, .NET's JWT handler remaps "sub" to a long ClaimTypes URI,
+        // which breaks User.FindFirstValue("sub") in controllers.
         options.MapInboundClaims = false;
 
         options.TokenValidationParameters = new TokenValidationParameters
@@ -40,25 +31,17 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidIssuer              = builder.Configuration["Jwt:Issuer"],
             ValidAudience            = builder.Configuration["Jwt:Audience"],
             IssuerSigningKey         = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
-            ClockSkew                = TimeSpan.Zero // no grace period — tokens expire exactly on time
+            ClockSkew                = TimeSpan.Zero
         };
     });
 
 builder.Services.AddAuthorization();
 
-// ── Hangfire ───────────────────────────────────────────────────────────────────
-// Hangfire stores its job queue in Postgres, same DB as our application.
-// This avoids a second message broker and keeps the local dev setup simple.
-// In production at Monzo-scale you'd use a dedicated queue (Kafka/SQS), but for
-// a portfolio project the tradeoff is deliberate and worth explaining.
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")!;
 builder.Services.AddHangfire(config =>
     config.UsePostgreSqlStorage(options => options.UseNpgsqlConnection(connectionString)));
 builder.Services.AddHangfireServer();
 
-// ── Swagger ────────────────────────────────────────────────────────────────────
-// We configure Swagger to understand JWT Bearer tokens so you can authorise
-// directly from the Swagger UI — useful for live demos.
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {
@@ -66,10 +49,9 @@ builder.Services.AddSwaggerGen(options =>
     {
         Title       = "EarlyPayAPI",
         Version     = "v1",
-        Description = "Salary detection and early wage access API — simulating Monzo's get-paid-early feature."
+        Description = "Salary detection and early wage access API."
     });
 
-    // Adds the [Authorize] padlock to protected endpoints in the Swagger UI
     options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {
         Name         = "Authorization",
@@ -94,7 +76,6 @@ builder.Services.AddSwaggerGen(options =>
 
 builder.Services.AddControllers();
 
-// ── Application services ───────────────────────────────────────────────────────
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<IAccountService, AccountService>();
 builder.Services.AddScoped<ITransactionService, TransactionService>();
@@ -103,7 +84,6 @@ builder.Services.AddScoped<IEarlyAccessService, EarlyAccessService>();
 builder.Services.AddScoped<IWebhookDeliveryService, WebhookDeliveryService>();
 builder.Services.AddScoped<SettlementWorker>();
 
-// HttpClient for webhook delivery — named client with a 10s timeout
 builder.Services.AddHttpClient("Webhooks", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(10);
@@ -111,10 +91,6 @@ builder.Services.AddHttpClient("Webhooks", client =>
 
 var app = builder.Build();
 
-// ── Middleware pipeline ────────────────────────────────────────────────────────
-// ── Static files (demo UI) ─────────────────────────────────────────────────────
-// wwwroot/index.html is served at "/" — gives interviewers a visual demo without
-// needing to construct curl commands or navigate Swagger manually.
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
@@ -124,11 +100,10 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI(options =>
     {
         options.SwaggerEndpoint("/swagger/v1/swagger.json", "EarlyPayAPI v1");
-        options.RoutePrefix = "api-docs"; // Swagger UI at /api-docs
+        options.RoutePrefix = "api-docs";
     });
 
-    // Auto-apply pending migrations on startup in development only.
-    // In production, migrations run as a separate deployment step.
+    // Auto-apply migrations on startup in dev — in production this runs as a deployment step.
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     db.Database.Migrate();
@@ -138,16 +113,14 @@ app.UseHttpsRedirection();
 app.UseAuthentication(); // must come before UseAuthorization
 app.UseAuthorization();
 
-// ── Hangfire recurring job ─────────────────────────────────────────────────────
-// Use IRecurringJobManager (service-based API) — the static RecurringJob API
-// requires storage to be initialised first, which only happens after app.Run().
+// Use the service-based API rather than the static RecurringJob helper,
+// which requires Hangfire storage to already be initialised.
 var recurringJobs = app.Services.GetRequiredService<IRecurringJobManager>();
 recurringJobs.AddOrUpdate<SettlementWorker>(
     recurringJobId: "settlement-worker",
     methodCall:     w => w.RunAsync(),
     cronExpression: Cron.Hourly());
 
-// Hangfire dashboard — in production you'd protect this behind an admin policy
 app.UseHangfireDashboard("/hangfire");
 
 app.MapControllers();

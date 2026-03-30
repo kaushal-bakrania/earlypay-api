@@ -36,10 +36,8 @@ public class TransactionService(AppDbContext db) : ITransactionService
             Description     = request.Description
         };
 
-        // Update balances: credits increase both Balance and AvailableBalance;
-        // debits decrease both. This is the settled-payment path.
-        // Early access grants use a separate code path that only touches AvailableBalance
-        // until the real salary arrives and confirms (at which point Balance catches up).
+        // Settled credits and debits always move both balances together.
+        // Early access grants are the only case where AvailableBalance moves without Balance.
         if (request.Type == TransactionType.Credit)
         {
             account.Balance          += request.Amount;
