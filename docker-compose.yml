@@ -1,0 +1,34 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: EarlyPayDB
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: EarlyPay123
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d EarlyPayDB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=EarlyPayDB;Username=admin;Password=EarlyPay123"
+      Jwt__Key: "CHANGE_ME_IN_PRODUCTION_USE_A_32+_CHAR_SECRET"
+      Jwt__Issuer: "EarlyPayAPI"
+      Jwt__Audience: "EarlyPayAPI"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
