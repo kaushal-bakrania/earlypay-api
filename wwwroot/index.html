@@ -1,0 +1,841 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EarlyPayAPI — Demo</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:       #0f1117;
+      --surface:  #1a1d27;
+      --border:   #2a2d3d;
+      --coral:    #f55142;
+      --green:    #22c55e;
+      --amber:    #f59e0b;
+      --red:      #ef4444;
+      --text:     #e2e8f0;
+      --muted:    #64748b;
+      --label:    #94a3b8;
+    }
+
+    body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; min-height: 100vh; }
+
+    /* ── Auth screen ──────────────────────────────────────────────── */
+    #auth-screen {
+      display: flex; align-items: center; justify-content: center;
+      min-height: 100vh; padding: 2rem;
+    }
+    .auth-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 16px; padding: 2.5rem; width: 100%; max-width: 400px;
+    }
+    .logo { display: flex; align-items: center; gap: 10px; margin-bottom: 2rem; }
+    .logo-dot { width: 32px; height: 32px; background: var(--coral); border-radius: 50%; }
+    .logo h1 { font-size: 1.25rem; font-weight: 700; }
+    .logo span { color: var(--muted); font-size: 0.8rem; font-weight: 400; }
+
+    label { display: block; font-size: 0.8rem; color: var(--label); margin-bottom: 0.4rem; }
+    input {
+      width: 100%; background: var(--bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 0.65rem 0.9rem; color: var(--text);
+      font-size: 0.9rem; margin-bottom: 1rem; outline: none;
+      transition: border-color 0.15s;
+    }
+    input:focus { border-color: var(--coral); }
+
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 0.6rem 1.2rem; border-radius: 8px; border: none; cursor: pointer;
+      font-size: 0.875rem; font-weight: 600; transition: opacity 0.15s, transform 0.1s;
+    }
+    .btn:hover { opacity: 0.85; }
+    .btn:active { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-primary { background: var(--coral); color: #fff; width: 100%; }
+    .btn-ghost   { background: transparent; color: var(--label); border: 1px solid var(--border); }
+    .btn-green   { background: var(--green); color: #fff; }
+    .btn-amber   { background: var(--amber); color: #000; }
+    .btn-red     { background: var(--red);   color: #fff; }
+    .btn-sm      { padding: 0.4rem 0.8rem; font-size: 0.8rem; }
+
+    .auth-toggle { text-align: center; margin-top: 1rem; font-size: 0.85rem; color: var(--muted); }
+    .auth-toggle a { color: var(--coral); cursor: pointer; text-decoration: none; }
+
+    /* ── Main layout ──────────────────────────────────────────────── */
+    #app-screen { display: none; flex-direction: column; min-height: 100vh; }
+
+    header {
+      border-bottom: 1px solid var(--border); padding: 0 2rem;
+      height: 56px; display: flex; align-items: center; justify-content: space-between;
+      background: var(--surface); position: sticky; top: 0; z-index: 10;
+    }
+    .header-logo { display: flex; align-items: center; gap: 8px; }
+    .header-logo .dot { width: 20px; height: 20px; background: var(--coral); border-radius: 50%; }
+    .header-logo span { font-weight: 700; font-size: 1rem; }
+    .header-right { display: flex; align-items: center; gap: 1rem; }
+    .user-badge {
+      background: var(--bg); border: 1px solid var(--border); border-radius: 20px;
+      padding: 0.25rem 0.75rem; font-size: 0.8rem; color: var(--label);
+    }
+
+    main { flex: 1; display: grid; grid-template-columns: 320px 1fr; gap: 0; }
+
+    /* ── Sidebar steps ────────────────────────────────────────────── */
+    .sidebar {
+      border-right: 1px solid var(--border); padding: 1.5rem 1rem;
+      display: flex; flex-direction: column; gap: 0.5rem;
+      position: sticky; top: 56px; height: calc(100vh - 56px); overflow-y: auto;
+    }
+    .sidebar h2 { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); margin-bottom: 0.5rem; padding: 0 0.5rem; }
+    .step-btn {
+      display: flex; align-items: flex-start; gap: 10px;
+      padding: 0.6rem 0.75rem; border-radius: 8px; border: none; cursor: pointer;
+      background: transparent; color: var(--text); text-align: left; width: 100%;
+      transition: background 0.1s;
+    }
+    .step-btn:hover { background: var(--border); }
+    .step-btn.active { background: color-mix(in srgb, var(--coral) 15%, transparent); }
+    .step-num {
+      min-width: 22px; height: 22px; border-radius: 50%;
+      background: var(--border); color: var(--muted);
+      font-size: 0.7rem; font-weight: 700;
+      display: flex; align-items: center; justify-content: center;
+      margin-top: 1px;
+    }
+    .step-btn.done .step-num { background: var(--green); color: #fff; }
+    .step-btn.active .step-num { background: var(--coral); color: #fff; }
+    .step-info { flex: 1; }
+    .step-title { font-size: 0.875rem; font-weight: 600; }
+    .step-desc  { font-size: 0.75rem; color: var(--muted); margin-top: 2px; line-height: 1.4; }
+
+    /* ── Content area ─────────────────────────────────────────────── */
+    .content { padding: 2rem; overflow-y: auto; height: calc(100vh - 56px); }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .panel-title { font-size: 1.25rem; font-weight: 700; margin-bottom: 0.4rem; }
+    .panel-desc   { color: var(--muted); font-size: 0.875rem; margin-bottom: 1.5rem; line-height: 1.6; }
+
+    /* ── Cards ────────────────────────────────────────────────────── */
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 1.25rem 1.5rem; margin-bottom: 1rem;
+    }
+    .card-title { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 0.75rem; }
+
+    /* ── Balance display ──────────────────────────────────────────── */
+    .balance-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem; }
+    .balance-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 1.25rem;
+    }
+    .balance-label { font-size: 0.75rem; color: var(--muted); margin-bottom: 0.5rem; }
+    .balance-amount { font-size: 2rem; font-weight: 800; letter-spacing: -0.02em; }
+    .balance-note   { font-size: 0.7rem; color: var(--muted); margin-top: 0.3rem; line-height: 1.4; }
+    .balance-card.highlight { border-color: var(--coral); }
+    .balance-card.highlight .balance-amount { color: var(--coral); }
+
+    /* ── Confidence bar ───────────────────────────────────────────── */
+    .confidence-bar-wrap { margin: 0.75rem 0; }
+    .confidence-bar-track {
+      height: 10px; background: var(--border); border-radius: 99px; overflow: hidden;
+    }
+    .confidence-bar-fill {
+      height: 100%; border-radius: 99px;
+      background: linear-gradient(90deg, var(--amber), var(--green));
+      transition: width 0.6s ease;
+    }
+    .confidence-thresholds {
+      display: flex; justify-content: space-between;
+      font-size: 0.65rem; color: var(--muted); margin-top: 4px;
+    }
+    .score-value { font-size: 2.5rem; font-weight: 800; color: var(--green); }
+    .score-breakdown { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin-top: 1rem; }
+    .score-item { background: var(--bg); border-radius: 8px; padding: 0.6rem 0.75rem; }
+    .score-item-label { font-size: 0.7rem; color: var(--muted); }
+    .score-item-value { font-size: 1rem; font-weight: 700; margin-top: 2px; }
+
+    /* ── Status badge ─────────────────────────────────────────────── */
+    .badge {
+      display: inline-block; padding: 0.2rem 0.6rem; border-radius: 99px;
+      font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
+    }
+    .badge-green  { background: color-mix(in srgb, var(--green) 20%, transparent); color: var(--green); }
+    .badge-amber  { background: color-mix(in srgb, var(--amber) 20%, transparent); color: var(--amber); }
+    .badge-red    { background: color-mix(in srgb, var(--red)   20%, transparent); color: var(--red); }
+    .badge-muted  { background: var(--border); color: var(--muted); }
+
+    /* ── Transaction list ─────────────────────────────────────────── */
+    .tx-list { display: flex; flex-direction: column; gap: 0.5rem; }
+    .tx-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0.6rem 0; border-bottom: 1px solid var(--border);
+    }
+    .tx-row:last-child { border-bottom: none; }
+    .tx-sender { font-size: 0.875rem; font-weight: 600; }
+    .tx-desc   { font-size: 0.75rem; color: var(--muted); margin-top: 2px; }
+    .tx-amount { font-size: 0.95rem; font-weight: 700; }
+    .tx-credit { color: var(--green); }
+    .tx-debit  { color: var(--text); }
+    .tx-pending{ color: var(--amber); }
+
+    /* ── Output box ───────────────────────────────────────────────── */
+    .output {
+      background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+      padding: 1rem; font-family: "SF Mono", "Fira Code", monospace; font-size: 0.78rem;
+      color: #a8b5c8; white-space: pre-wrap; word-break: break-all;
+      max-height: 200px; overflow-y: auto; margin-top: 1rem; display: none;
+    }
+    .output.visible { display: block; }
+
+    /* ── Alert ────────────────────────────────────────────────────── */
+    .alert { border-radius: 8px; padding: 0.75rem 1rem; margin-bottom: 1rem; font-size: 0.85rem; display: none; }
+    .alert.visible { display: block; }
+    .alert-success { background: color-mix(in srgb, var(--green) 15%, transparent); border: 1px solid color-mix(in srgb, var(--green) 40%, transparent); color: var(--green); }
+    .alert-error   { background: color-mix(in srgb, var(--red)   15%, transparent); border: 1px solid color-mix(in srgb, var(--red)   40%, transparent); color: var(--red); }
+    .alert-info    { background: color-mix(in srgb, var(--amber) 15%, transparent); border: 1px solid color-mix(in srgb, var(--amber) 40%, transparent); color: var(--amber); }
+
+    /* ── Misc ─────────────────────────────────────────────────────── */
+    .row { display: flex; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 1rem; }
+    .divider { border: none; border-top: 1px solid var(--border); margin: 1.25rem 0; }
+    .text-muted { color: var(--muted); font-size: 0.8rem; }
+    .kv { display: flex; justify-content: space-between; padding: 0.3rem 0; border-bottom: 1px solid var(--border); font-size: 0.85rem; }
+    .kv:last-child { border-bottom: none; }
+    .kv-key { color: var(--muted); }
+    .spin { animation: spin 0.8s linear infinite; display: inline-block; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+
+<!-- ───────────────────────── AUTH SCREEN ───────────────────────── -->
+<div id="auth-screen">
+  <div class="auth-card">
+    <div class="logo">
+      <div class="logo-dot"></div>
+      <div>
+        <h1>EarlyPayAPI</h1>
+        <span>Salary detection · Early wage access</span>
+      </div>
+    </div>
+
+    <div id="auth-error" class="alert alert-error"></div>
+
+    <div id="register-form">
+      <div>
+        <label>Full name</label>
+        <input type="text" id="reg-name" placeholder="Kaushal Bakrania" />
+      </div>
+      <div>
+        <label>Email</label>
+        <input type="email" id="reg-email" placeholder="you@example.com" />
+      </div>
+      <div>
+        <label>Password</label>
+        <input type="password" id="reg-password" placeholder="8+ characters" />
+      </div>
+      <button class="btn btn-primary" onclick="register()">Create account</button>
+      <p class="auth-toggle">Already have an account? <a onclick="showLogin()">Sign in</a></p>
+    </div>
+
+    <div id="login-form" style="display:none">
+      <div>
+        <label>Email</label>
+        <input type="email" id="login-email" placeholder="you@example.com" />
+      </div>
+      <div>
+        <label>Password</label>
+        <input type="password" id="login-password" placeholder="Password" />
+      </div>
+      <button class="btn btn-primary" onclick="login()">Sign in</button>
+      <p class="auth-toggle">No account? <a onclick="showRegister()">Register</a></p>
+    </div>
+  </div>
+</div>
+
+<!-- ───────────────────────── MAIN APP ──────────────────────────── -->
+<div id="app-screen">
+  <header>
+    <div class="header-logo">
+      <div class="dot"></div>
+      <span>EarlyPayAPI</span>
+    </div>
+    <div class="header-right">
+      <span class="user-badge" id="user-badge"></span>
+      <button class="btn btn-ghost btn-sm" onclick="logout()">Sign out</button>
+      <a href="/api-docs" target="_blank" class="btn btn-ghost btn-sm">Swagger UI ↗</a>
+    </div>
+  </header>
+
+  <main>
+    <!-- Sidebar -->
+    <nav class="sidebar">
+      <h2>Demo walkthrough</h2>
+      <button class="step-btn active" onclick="showPanel('account')" id="step-account">
+        <span class="step-num">1</span>
+        <div class="step-info">
+          <div class="step-title">Account</div>
+          <div class="step-desc">View balance split — Balance vs AvailableBalance</div>
+        </div>
+      </button>
+      <button class="step-btn" onclick="showPanel('seed')" id="step-seed">
+        <span class="step-num">2</span>
+        <div class="step-info">
+          <div class="step-title">Seed history</div>
+          <div class="step-desc">Generate 6 months of realistic transactions</div>
+        </div>
+      </button>
+      <button class="step-btn" onclick="showPanel('detect')" id="step-detect">
+        <span class="step-num">3</span>
+        <div class="step-info">
+          <div class="step-title">Salary detection</div>
+          <div class="step-desc">Run the confidence scoring algorithm</div>
+        </div>
+      </button>
+      <button class="step-btn" onclick="showPanel('grant')" id="step-grant">
+        <span class="step-num">4</span>
+        <div class="step-info">
+          <div class="step-title">Early access</div>
+          <div class="step-desc">Issue provisional credit, see balance diverge</div>
+        </div>
+      </button>
+      <button class="step-btn" onclick="showPanel('settle')" id="step-settle">
+        <span class="step-num">5</span>
+        <div class="step-info">
+          <div class="step-title">Settlement</div>
+          <div class="step-desc">Salary arrives → balances re-converge</div>
+        </div>
+      </button>
+      <button class="step-btn" onclick="showPanel('reverse')" id="step-reverse">
+        <span class="step-num">6</span>
+        <div class="step-info">
+          <div class="step-title">Reversal</div>
+          <div class="step-desc">Salary doesn't arrive → credit clawed back</div>
+        </div>
+      </button>
+      <button class="step-btn" onclick="showPanel('transactions')" id="step-transactions">
+        <span class="step-num">7</span>
+        <div class="step-info">
+          <div class="step-title">Transactions</div>
+          <div class="step-desc">Full audit trail with Pending / Settled / Reversed</div>
+        </div>
+      </button>
+    </nav>
+
+    <!-- Content panels -->
+    <div class="content">
+
+      <!-- ── Panel 1: Account ── -->
+      <div class="panel active" id="panel-account">
+        <div class="panel-title">Account balances</div>
+        <div class="panel-desc">
+          The core double-entry split. <strong>Balance</strong> is settled/cleared funds only.
+          <strong>AvailableBalance</strong> includes any active provisional early-access credits.
+          They diverge when a grant is issued and re-converge when real salary arrives.
+        </div>
+
+        <div class="balance-grid">
+          <div class="balance-card">
+            <div class="balance-label">Balance (settled)</div>
+            <div class="balance-amount" id="balance-val">—</div>
+            <div class="balance-note">Only confirmed, cleared payments</div>
+          </div>
+          <div class="balance-card highlight">
+            <div class="balance-label">Available balance</div>
+            <div class="balance-amount" id="avail-val">—</div>
+            <div class="balance-note">What the user can spend — includes provisional credits</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Account info</div>
+          <div id="account-kv">Loading…</div>
+        </div>
+
+        <button class="btn btn-ghost btn-sm" onclick="loadAccount()">↻ Refresh</button>
+      </div>
+
+      <!-- ── Panel 2: Seed ── -->
+      <div class="panel" id="panel-seed">
+        <div class="panel-title">Seed transaction history</div>
+        <div class="panel-desc">
+          Generates 6 months of realistic data: monthly salary credits from <strong>ACME CORP PAYROLL</strong>
+          on the 25th (±1 day), plus rent, groceries, subscriptions. This gives the salary detection
+          algorithm enough signal to produce a high-confidence prediction.
+        </div>
+
+        <div class="row">
+          <button class="btn btn-primary" onclick="seed()">Seed 6 months of history</button>
+        </div>
+
+        <div id="seed-alert" class="alert"></div>
+        <div id="seed-output" class="output"></div>
+      </div>
+
+      <!-- ── Panel 3: Salary detection ── -->
+      <div class="panel" id="panel-detect">
+        <div class="panel-title">Salary detection algorithm</div>
+        <div class="panel-desc">
+          Analyses the last 6 months of settled credits, groups by SenderReference, and scores
+          each sender on four weighted dimensions. Senders scoring above <strong>0.75</strong> get
+          a prediction saved. Early access is gated at <strong>0.85</strong> and within 3 days of
+          the predicted pay date.
+        </div>
+
+        <button class="btn btn-primary" onclick="analyse()" id="analyse-btn">Run salary analysis</button>
+
+        <div id="detect-alert" class="alert" style="margin-top:1rem"></div>
+
+        <div id="predictions-output" style="margin-top:1.5rem; display:none">
+          <div class="card">
+            <div class="card-title">Detected salary — ACME CORP PAYROLL</div>
+            <div class="score-value" id="conf-score">—</div>
+            <div class="text-muted" style="margin-bottom:0.75rem">Confidence score (threshold: 0.85 for early access)</div>
+            <div class="confidence-bar-wrap">
+              <div class="confidence-bar-track">
+                <div class="confidence-bar-fill" id="conf-bar" style="width:0%"></div>
+              </div>
+              <div class="confidence-thresholds">
+                <span>0.0</span>
+                <span style="margin-left:56%">0.75 predict</span>
+                <span>0.85 grant</span>
+                <span>1.0</span>
+              </div>
+            </div>
+
+            <div class="score-breakdown">
+              <div class="score-item">
+                <div class="score-item-label">Predicted amount</div>
+                <div class="score-item-value" id="pred-amount">—</div>
+              </div>
+              <div class="score-item">
+                <div class="score-item-label">Predicted date</div>
+                <div class="score-item-value" id="pred-date">—</div>
+              </div>
+              <div class="score-item">
+                <div class="score-item-label">Status</div>
+                <div class="score-item-value" id="pred-status">—</div>
+              </div>
+              <div class="score-item">
+                <div class="score-item-label">Early access eligible?</div>
+                <div class="score-item-value" id="pred-eligible">—</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── Panel 4: Grant ── -->
+      <div class="panel" id="panel-grant">
+        <div class="panel-title">Request early access</div>
+        <div class="panel-desc">
+          When confidence exceeds 0.85 and you're within 3 days of the predicted pay date,
+          a provisional credit is applied to <strong>AvailableBalance</strong> immediately.
+          <strong>Balance</strong> stays unchanged — the two values deliberately diverge.
+          A Pending transaction records the audit trail.
+        </div>
+
+        <div id="grant-alert" class="alert"></div>
+
+        <div class="row">
+          <button class="btn btn-primary" onclick="requestGrant()" id="grant-btn">Request early access grant</button>
+        </div>
+
+        <div id="grant-result" style="display:none">
+          <div class="card">
+            <div class="card-title">Grant issued</div>
+            <div id="grant-kv"></div>
+          </div>
+          <div class="balance-grid" style="margin-top:1rem">
+            <div class="balance-card">
+              <div class="balance-label">Balance (unchanged)</div>
+              <div class="balance-amount" id="grant-balance">—</div>
+              <div class="balance-note">Real salary not yet arrived</div>
+            </div>
+            <div class="balance-card highlight">
+              <div class="balance-label">Available balance</div>
+              <div class="balance-amount" id="grant-avail">—</div>
+              <div class="balance-note">Includes provisional £2,500 credit</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── Panel 5: Settlement ── -->
+      <div class="panel" id="panel-settle">
+        <div class="panel-title">Settlement (happy path)</div>
+        <div class="panel-desc">
+          The real salary arrives. The hourly SettlementWorker detects it, marks the grant
+          as <strong>Settled</strong>, and moves the amount from AvailableBalance into Balance
+          — the two values re-converge. The provisional Pending transaction becomes Settled.
+        </div>
+
+        <div id="settle-alert" class="alert"></div>
+
+        <div class="row">
+          <button class="btn btn-green" onclick="simulatePayday()">1. Simulate salary arriving</button>
+          <button class="btn btn-primary" onclick="runSettlement()" id="settle-btn">2. Run settlement worker</button>
+        </div>
+
+        <div id="settle-result" style="display:none">
+          <div class="balance-grid">
+            <div class="balance-card">
+              <div class="balance-label">Balance (settled)</div>
+              <div class="balance-amount" id="settle-balance">—</div>
+              <div class="balance-note">Now includes real salary</div>
+            </div>
+            <div class="balance-card">
+              <div class="balance-label">Available balance</div>
+              <div class="balance-amount" id="settle-avail">—</div>
+              <div class="balance-note">Re-converged with Balance ✓</div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title">Grant status</div>
+            <div id="settle-grant-status"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── Panel 6: Reversal ── -->
+      <div class="panel" id="panel-reverse">
+        <div class="panel-title">Reversal (failure path)</div>
+        <div class="panel-desc">
+          If no matching salary arrives by the settlement deadline, the SettlementWorker
+          claws back the provisional credit from <strong>AvailableBalance</strong>.
+          The Pending transaction is marked Reversed. This is the risk mechanism —
+          equivalent to an overdraft recovery at Monzo scale.
+        </div>
+
+        <div id="reverse-alert" class="alert"></div>
+
+        <div class="row">
+          <button class="btn btn-amber" onclick="simulateMissed()">1. Force grant to expire</button>
+          <button class="btn btn-red" onclick="runReversal()">2. Run settlement worker</button>
+        </div>
+
+        <div id="reverse-result" style="display:none">
+          <div class="balance-grid">
+            <div class="balance-card">
+              <div class="balance-label">Balance</div>
+              <div class="balance-amount" id="rev-balance">—</div>
+            </div>
+            <div class="balance-card">
+              <div class="balance-label">Available balance (clawed back)</div>
+              <div class="balance-amount" id="rev-avail">—</div>
+              <div class="balance-note">£2,500 provisional credit removed</div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title">Grant status</div>
+            <div id="rev-grant-status"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── Panel 7: Transactions ── -->
+      <div class="panel" id="panel-transactions">
+        <div class="panel-title">Transaction history</div>
+        <div class="panel-desc">
+          Full audit trail. Credits from ACME CORP PAYROLL are what the algorithm groups on.
+          Early access grants appear as <span class="badge badge-amber">Pending</span> credits
+          until settled or reversed.
+        </div>
+        <div class="row">
+          <button class="btn btn-ghost btn-sm" onclick="loadTransactions()">↻ Refresh</button>
+        </div>
+        <div class="card">
+          <div id="tx-list-output"><p class="text-muted">Loading…</p></div>
+        </div>
+      </div>
+
+    </div><!-- /content -->
+  </main>
+</div>
+
+<script>
+  const API = '';
+  let token = localStorage.getItem('earlypay_token') || null;
+  let currentUser = null;
+  let currentPredictionId = null;
+
+  // ── Startup ───────────────────────────────────────────────────────
+  (function init() {
+    if (token) showApp();
+  })();
+
+  // ── Auth ──────────────────────────────────────────────────────────
+  function showLogin()    { document.getElementById('register-form').style.display='none'; document.getElementById('login-form').style.display='block'; }
+  function showRegister() { document.getElementById('login-form').style.display='none'; document.getElementById('register-form').style.display='block'; }
+
+  async function register() {
+    const name  = document.getElementById('reg-name').value.trim();
+    const email = document.getElementById('reg-email').value.trim();
+    const pass  = document.getElementById('reg-password').value;
+    clearAuthError();
+    try {
+      const res = await api('/api/auth/register', 'POST', { fullName: name, email, password: pass });
+      token = res.token;
+      localStorage.setItem('earlypay_token', token);
+      currentUser = res;
+      showApp();
+    } catch(e) { showAuthError(e.message); }
+  }
+
+  async function login() {
+    const email = document.getElementById('login-email').value.trim();
+    const pass  = document.getElementById('login-password').value;
+    clearAuthError();
+    try {
+      const res = await api('/api/auth/login', 'POST', { email, password: pass });
+      token = res.token;
+      localStorage.setItem('earlypay_token', token);
+      currentUser = res;
+      showApp();
+    } catch(e) { showAuthError(e.message); }
+  }
+
+  function logout() {
+    token = null;
+    localStorage.removeItem('earlypay_token');
+    document.getElementById('app-screen').style.display = 'none';
+    document.getElementById('auth-screen').style.display = 'flex';
+  }
+
+  function showAuthError(msg) {
+    const el = document.getElementById('auth-error');
+    el.textContent = msg;
+    el.classList.add('visible');
+  }
+  function clearAuthError() {
+    document.getElementById('auth-error').classList.remove('visible');
+  }
+
+  // ── App ───────────────────────────────────────────────────────────
+  function showApp() {
+    document.getElementById('auth-screen').style.display = 'none';
+    document.getElementById('app-screen').style.display = 'flex';
+    if (currentUser) document.getElementById('user-badge').textContent = currentUser.fullName || currentUser.email;
+    loadAccount();
+  }
+
+  function showPanel(name) {
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.step-btn').forEach(b => b.classList.remove('active'));
+    document.getElementById('panel-' + name).classList.add('active');
+    document.getElementById('step-' + name).classList.add('active');
+    if (name === 'account')      loadAccount();
+    if (name === 'transactions') loadTransactions();
+  }
+
+  // ── Step 1: Account ───────────────────────────────────────────────
+  async function loadAccount() {
+    try {
+      const acc = await api('/api/accounts');
+      document.getElementById('balance-val').textContent = '£' + fmt(acc.balance);
+      document.getElementById('avail-val').textContent   = '£' + fmt(acc.availableBalance);
+      document.getElementById('account-kv').innerHTML = kvHtml([
+        ['Account ID',       acc.id],
+        ['Early access',     acc.earlyAccessEnabled ? '✓ Enabled' : '✗ Disabled'],
+        ['Created',          fmtDate(acc.createdAt)],
+      ]);
+    } catch(e) { console.error(e); }
+  }
+
+  // ── Step 2: Seed ──────────────────────────────────────────────────
+  async function seed() {
+    showAlert('seed-alert', 'info', 'Seeding transaction history…');
+    try {
+      const res = await api('/api/demo/seed', 'POST');
+      showAlert('seed-alert', 'success', `✓ ${res.message}`);
+      showOutput('seed-output', res);
+      markDone('seed');
+    } catch(e) { showAlert('seed-alert', 'error', e.message); }
+  }
+
+  // ── Step 3: Detect ────────────────────────────────────────────────
+  async function analyse() {
+    const btn = document.getElementById('analyse-btn');
+    btn.disabled = true; btn.textContent = '⟳ Analysing…';
+    hideEl('detect-alert'); hideEl('predictions-output');
+    try {
+      const predictions = await api('/api/salary/analyse', 'POST');
+      if (!predictions.length) {
+        showAlert('detect-alert', 'info', 'No high-confidence salary pattern found. Seed data first (step 2).');
+        return;
+      }
+      const p = predictions[0];
+      currentPredictionId = p.id;
+      const score = p.confidenceScore;
+      document.getElementById('conf-score').textContent   = score.toFixed(4);
+      document.getElementById('conf-bar').style.width     = (score * 100) + '%';
+      document.getElementById('pred-amount').textContent  = '£' + fmt(p.predictedAmount);
+      document.getElementById('pred-date').textContent    = fmtDate(p.predictedDate).split(' ')[0];
+      document.getElementById('pred-status').innerHTML    = statusBadge(p.status, 'prediction');
+      document.getElementById('pred-eligible').innerHTML  = p.earlyAccessEligible
+        ? '<span class="badge badge-green">YES</span>'
+        : '<span class="badge badge-muted">Not yet</span>';
+      showEl('predictions-output');
+      markDone('detect');
+    } catch(e) {
+      showAlert('detect-alert', 'error', e.message);
+    } finally {
+      btn.disabled = false; btn.textContent = 'Run salary analysis';
+    }
+  }
+
+  // ── Step 4: Grant ─────────────────────────────────────────────────
+  async function requestGrant() {
+    if (!currentPredictionId) { showAlert('grant-alert', 'info', 'Run salary analysis first (step 3).'); return; }
+    hideEl('grant-alert');
+    try {
+      const grant = await api(`/api/early-access/${currentPredictionId}`, 'POST');
+      const acc   = await api('/api/accounts');
+      document.getElementById('grant-kv').innerHTML = kvHtml([
+        ['Grant ID',           grant.id],
+        ['Granted amount',     '£' + fmt(grant.grantedAmount)],
+        ['Granted at',         fmtDate(grant.grantedAt)],
+        ['Settlement deadline',fmtDate(grant.settlementDeadline)],
+        ['Status',             statusBadge(grant.status, 'grant')],
+      ]);
+      document.getElementById('grant-balance').textContent = '£' + fmt(acc.balance);
+      document.getElementById('grant-avail').textContent   = '£' + fmt(acc.availableBalance);
+      showEl('grant-result');
+      markDone('grant');
+    } catch(e) {
+      showAlert('grant-alert', 'error', '⚠ ' + (e.error || e.message));
+    }
+  }
+
+  // ── Step 5: Settlement ────────────────────────────────────────────
+  async function simulatePayday() {
+    showAlert('settle-alert', 'info', 'Posting salary credit…');
+    try {
+      await api('/api/demo/simulate-payday', 'POST');
+      showAlert('settle-alert', 'success', '✓ Salary payment posted. Now click "Run settlement worker".');
+    } catch(e) { showAlert('settle-alert', 'error', e.message); }
+  }
+
+  async function runSettlement() {
+    showAlert('settle-alert', 'info', 'Running settlement worker…');
+    try {
+      await api('/api/demo/run-settlement', 'POST');
+      const acc    = await api('/api/accounts');
+      const grants = await api('/api/early-access');
+      document.getElementById('settle-balance').textContent = '£' + fmt(acc.balance);
+      document.getElementById('settle-avail').textContent   = '£' + fmt(acc.availableBalance);
+      document.getElementById('settle-grant-status').innerHTML = grants.map(g => kvHtml([
+        ['Grant ID', g.id],
+        ['Amount',   '£' + fmt(g.grantedAmount)],
+        ['Status',   statusBadge(g.status, 'grant')],
+      ])).join('') || '<p class="text-muted">No grants</p>';
+      showEl('settle-result');
+      showAlert('settle-alert', 'success', '✓ Settlement complete. Balances re-converged.');
+      markDone('settle');
+    } catch(e) { showAlert('settle-alert', 'error', e.message); }
+  }
+
+  // ── Step 6: Reversal ──────────────────────────────────────────────
+  async function simulateMissed() {
+    showAlert('reverse-alert', 'info', 'Expiring active grants…');
+    try {
+      const res = await api('/api/demo/simulate-missed-payment', 'POST');
+      showAlert('reverse-alert', 'success', '✓ ' + res.message);
+    } catch(e) { showAlert('reverse-alert', 'error', e.message); }
+  }
+
+  async function runReversal() {
+    showAlert('reverse-alert', 'info', 'Running settlement worker (reversal path)…');
+    try {
+      await api('/api/demo/run-settlement', 'POST');
+      const acc    = await api('/api/accounts');
+      const grants = await api('/api/early-access');
+      document.getElementById('rev-balance').textContent = '£' + fmt(acc.balance);
+      document.getElementById('rev-avail').textContent   = '£' + fmt(acc.availableBalance);
+      document.getElementById('rev-grant-status').innerHTML = grants.map(g => kvHtml([
+        ['Grant ID', g.id],
+        ['Amount',   '£' + fmt(g.grantedAmount)],
+        ['Status',   statusBadge(g.status, 'grant')],
+      ])).join('') || '<p class="text-muted">No grants</p>';
+      showEl('reverse-result');
+      showAlert('reverse-alert', 'success', '✓ Reversal complete. Provisional credit clawed back.');
+      markDone('reverse');
+    } catch(e) { showAlert('reverse-alert', 'error', e.message); }
+  }
+
+  // ── Step 7: Transactions ──────────────────────────────────────────
+  async function loadTransactions() {
+    try {
+      const txs = await api('/api/transactions?pageSize=20');
+      const statusLabel = s => s === 0 ? 'Pending' : s === 1 ? 'Settled' : 'Reversed';
+      const statusClass = s => s === 0 ? 'tx-pending' : s === 1 ? (t => t.type === 0 ? 'tx-credit' : 'tx-debit') : 'tx-debit';
+      document.getElementById('tx-list-output').innerHTML = txs.length
+        ? '<div class="tx-list">' + txs.map(t => `
+            <div class="tx-row">
+              <div>
+                <div class="tx-sender">${t.senderReference || '—'}</div>
+                <div class="tx-desc">${t.description || ''} &nbsp;<span class="badge ${t.status===0?'badge-amber':t.status===1?'badge-green':'badge-red'}">${statusLabel(t.status)}</span></div>
+              </div>
+              <div class="tx-amount ${t.type===0?'tx-credit':t.status===2?'tx-debit':'tx-debit'}">
+                ${t.type===0?'+':'−'}£${fmt(t.amount)}
+              </div>
+            </div>`).join('') + '</div>'
+        : '<p class="text-muted">No transactions yet.</p>';
+    } catch(e) { document.getElementById('tx-list-output').innerHTML = '<p class="text-muted">Error loading transactions.</p>'; }
+  }
+
+  // ── Helpers ───────────────────────────────────────────────────────
+  async function api(path, method = 'GET', body = null) {
+    const opts = {
+      method,
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+    };
+    if (body) opts.body = JSON.stringify(body);
+    const res = await fetch(API + path, opts);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw { message: data.error || data.title || `Error ${res.status}`, ...data };
+    return data;
+  }
+
+  function fmt(n) {
+    return Number(n).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function fmtDate(s) {
+    return new Date(s).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+  }
+
+  function kvHtml(pairs) {
+    return pairs.map(([k,v]) => `<div class="kv"><span class="kv-key">${k}</span><span>${v}</span></div>`).join('');
+  }
+
+  function statusBadge(status, type) {
+    if (type === 'grant') {
+      const map = { 0: ['Active','badge-amber'], 1: ['Settled','badge-green'], 2: ['Reversed','badge-red'] };
+      const [label, cls] = map[status] || ['Unknown','badge-muted'];
+      return `<span class="badge ${cls}">${label}</span>`;
+    }
+    if (type === 'prediction') {
+      const map = { 0: ['Predicted','badge-amber'], 1: ['Confirmed','badge-green'], 2: ['Missed','badge-red'] };
+      const [label, cls] = map[status] || ['Unknown','badge-muted'];
+      return `<span class="badge ${cls}">${label}</span>`;
+    }
+    return status;
+  }
+
+  function showAlert(id, type, msg) {
+    const el = document.getElementById(id);
+    el.className = `alert alert-${type} visible`;
+    el.textContent = msg;
+  }
+  function showOutput(id, data) {
+    const el = document.getElementById(id);
+    el.textContent = JSON.stringify(data, null, 2);
+    el.classList.add('visible');
+  }
+  function showEl(id) { document.getElementById(id).style.display = 'block'; }
+  function hideEl(id) { document.getElementById(id).style.display = 'none'; }
+  function markDone(step) { document.getElementById('step-' + step).classList.add('done'); }
+</script>
+</body>
+</html>
